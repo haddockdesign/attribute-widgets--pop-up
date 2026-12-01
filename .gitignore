@@ -9,7 +9,6 @@ venv/
 vendor/
 
 # Build outputs & compiled files
-dist/
 build/
 *.log
 *.class
