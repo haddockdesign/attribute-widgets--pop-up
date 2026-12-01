@@ -1,5 +1,5 @@
 (() => {
-  const STORAGE_PREFIX = "atr_popup_";
+  const STORAGE_PREFIX = "mkt_popup_";
   const MOBILE_BREAKPOINT = 768;
   const SCROLL_LOCK_CLASS = "is-scroll-locked";
   const ANIMATIONS = new Set(["fade", "zoom-in"]);
@@ -14,7 +14,7 @@
   function getStorage(scope) {
     try {
       const storage = scope === "session" ? window.sessionStorage : window.localStorage;
-      const testKey = "__atr_popup_test__";
+      const testKey = "__mkt_popup_test__";
       storage.setItem(testKey, "1");
       storage.removeItem(testKey);
       return storage;
@@ -52,156 +52,28 @@
     document.body.classList.toggle(SCROLL_LOCK_CLASS, locked);
   }
 
-  function isValidTimeZone(tz) {
-    try {
-      Intl.DateTimeFormat(undefined, { timeZone: tz });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function getTimeZoneOffsetMs(utcDate, timeZone) {
-    const formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false
-    });
-
-    const parts = formatter.formatToParts(utcDate);
-    const map = {};
-    for (const part of parts) {
-      if (part.type !== "literal") map[part.type] = Number(part.value);
-    }
-
-    const hour = map.hour === 24 ? 0 : map.hour;
-    const asIfUtc = Date.UTC(map.year, map.month - 1, map.day, hour, map.minute, map.second);
-    return asIfUtc - utcDate.getTime();
-  }
-
-  function wallTimeToEpochMs(year, month, day, hours, minutes, seconds, ms, timeZone) {
-    if (!timeZone) {
-      return new Date(year, month - 1, day, hours, minutes, seconds, ms).getTime();
-    }
-
-    const utcGuess = new Date(Date.UTC(year, month - 1, day, hours, minutes, seconds, ms));
-    const offset1 = getTimeZoneOffsetMs(utcGuess, timeZone);
-    const adjusted = new Date(utcGuess.getTime() - offset1);
-    const offset2 = getTimeZoneOffsetMs(adjusted, timeZone);
-    return adjusted.getTime() - (offset2 - offset1);
-  }
-
-  function parseTwelveHourParts(value) {
-    const match = value.match(
-      /^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})\s*(am|pm)$/i
-    );
-    if (!match) return null;
-
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    const day = Number(match[3]);
-    let hours = Number(match[4]);
-    const minutes = Number(match[5]);
-    const meridiem = match[6].toLowerCase();
-
-    if (
-      month < 1 || month > 12 ||
-      day < 1 || day > 31 ||
-      hours < 1 || hours > 12 ||
-      minutes < 0 || minutes > 59
-    ) {
-      return { invalid: true };
-    }
-
-    if (meridiem === "am") {
-      if (hours === 12) hours = 0;
-    } else if (meridiem === "pm") {
-      if (hours !== 12) hours += 12;
-    }
-
-    const check = new Date(Date.UTC(year, month - 1, day, hours, minutes, 0, 0));
-    if (
-      check.getUTCFullYear() !== year ||
-      check.getUTCMonth() !== month - 1 ||
-      check.getUTCDate() !== day
-    ) {
-      return { invalid: true };
-    }
-
-    return { year, month, day, hours, minutes };
-  }
-
-  function parseDateBound(value, endOfDay, timeZone) {
+  function parseDateBound(value, endOfDay) {
     if (!value) return null;
     const trimmed = value.trim();
-
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
       const [year, month, day] = trimmed.split("-").map(Number);
-      const check = new Date(Date.UTC(year, month - 1, day));
-      if (
-        check.getUTCFullYear() !== year ||
-        check.getUTCMonth() !== month - 1 ||
-        check.getUTCDate() !== day
-      ) {
-        return NaN;
-      }
-      return endOfDay
-        ? wallTimeToEpochMs(year, month, day, 23, 59, 59, 999, timeZone)
-        : wallTimeToEpochMs(year, month, day, 0, 0, 0, 0, timeZone);
+      return (
+        endOfDay
+          ? new Date(year, month - 1, day, 23, 59, 59, 999)
+          : new Date(year, month - 1, day, 0, 0, 0, 0)
+      ).getTime();
     }
-
-    const twelveHour = parseTwelveHourParts(trimmed);
-    if (twelveHour) {
-      if (twelveHour.invalid) return NaN;
-      return wallTimeToEpochMs(
-        twelveHour.year,
-        twelveHour.month,
-        twelveHour.day,
-        twelveHour.hours,
-        twelveHour.minutes,
-        0,
-        0,
-        timeZone
-      );
-    }
-
-    if (timeZone && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
-      const isoMatch = trimmed.match(
-        /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/
-      );
-      if (isoMatch) {
-        const year = Number(isoMatch[1]);
-        const month = Number(isoMatch[2]);
-        const day = Number(isoMatch[3]);
-        const hours = Number(isoMatch[4]);
-        const minutes = Number(isoMatch[5]);
-        const seconds = Number(isoMatch[6] || 0);
-        const ms = Number((isoMatch[7] || "0").padEnd(3, "0"));
-        return wallTimeToEpochMs(year, month, day, hours, minutes, seconds, ms, timeZone);
-      }
-    }
-
     const parsed = Date.parse(trimmed);
     return Number.isNaN(parsed) ? NaN : parsed;
   }
 
-  function isWithinSchedule(el, id, timeZone) {
-    if (timeZone && !isValidTimeZone(timeZone)) {
-      console.warn(`[MarketingPopup] Invalid timezone "${timeZone}" on "${id}". Suppressing pop-up.`);
-      return false;
-    }
-
+  function isWithinSchedule(el, id) {
     const startAttr = el.getAttribute("data-popup-start-date");
     const endAttr = el.getAttribute("data-popup-end-date");
     const now = Date.now();
 
     if (startAttr) {
-      const startMs = parseDateBound(startAttr, false, timeZone);
+      const startMs = parseDateBound(startAttr, false);
       if (Number.isNaN(startMs)) {
         console.warn(`[MarketingPopup] Invalid start date "${startAttr}" on "${id}". Suppressing pop-up.`);
         return false;
@@ -210,7 +82,7 @@
     }
 
     if (endAttr) {
-      const endMs = parseDateBound(endAttr, true, timeZone);
+      const endMs = parseDateBound(endAttr, true);
       if (Number.isNaN(endMs)) {
         console.warn(`[MarketingPopup] Invalid end date "${endAttr}" on "${id}". Suppressing pop-up.`);
         return false;
@@ -274,16 +146,12 @@
         lockScroll: getBool("data-popup-lock-scroll", true),
         devices: getStr("data-popup-devices", "all"),
         activeClass: getStr("data-popup-active-class", "is-open"),
-        timezone: getStr("data-popup-timezone", null),
         animation
       };
     }
 
     init() {
-      if (
-        !isWithinSchedule(this.el, this.id, this.config.timezone) ||
-        !matchesDevice(this.config.devices)
-      ) {
+      if (!isWithinSchedule(this.el, this.id) || !matchesDevice(this.config.devices)) {
         return;
       }
       this.bindInternalControls();
@@ -347,7 +215,7 @@
       document.querySelectorAll(this.config.triggerSelector).forEach((triggerEl) => {
         triggerEl.addEventListener("click", (event) => {
           event.preventDefault();
-          if (isWithinSchedule(this.el, this.id, this.config.timezone)) {
+          if (isWithinSchedule(this.el, this.id)) {
             if (activeInstance && activeInstance !== this) {
               activeInstance.close("dismissed", false);
             }
@@ -438,7 +306,7 @@
     }
 
     attemptPassiveOpen(triggerType) {
-      if (!activeInstance && isWithinSchedule(this.el, this.id, this.config.timezone)) {
+      if (!activeInstance && isWithinSchedule(this.el, this.id)) {
         this.open(triggerType);
       }
     }
